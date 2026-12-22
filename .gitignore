@@ -1,0 +1,8 @@
+*.bib
+*.pdf
+*.tex
+.vscode/
+.venv/
+src/Lewis Games/simulations*/
+src/Generational Games/results/
+*.patch
