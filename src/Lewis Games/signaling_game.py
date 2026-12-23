@@ -290,11 +290,12 @@ class SignalingGame:
             self.curr_signal = signal
             self.curr_action = action
 
-            # HUGE MISTAKE: When sender chooses null, game assigns reward of 1 and reinforces.
+            # In SG2.5, a small penaly is assessed.
             if self.null_signal and signal == -1:
                 # either pay a small penalty (SG2.5) or get no reward (SG2)
                 reward = self.null_penalty
             else:
+                # if null signal was selected, reward is 0.
                 reward = self.evaluate(state, action)
 
             # save reward to hitory object, then pull updates from it.

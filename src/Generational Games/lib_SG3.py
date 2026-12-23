@@ -603,6 +603,9 @@ class LRPlayer(SKLearnPlayer):
         X = np.asarray([x[0] for x in examples]).reshape(-1, 1)
         y = np.asarray([x[1] for x in examples])
 
+        if len(np.unique(y)) < 2:
+            raise ValueError("Not enough classes to train Logisitic Regression. One signal has gone extinct, or was randomly not included.")
+        
         # train classifier
         clf = LogisticRegression()
         clf.fit(X, y)
@@ -764,8 +767,18 @@ def run_game(
         elif player == Player:
             learner.learn(examples, 5, True, threshold)
         else:
-            learner.learn(examples, threshold) 
+            try:
+                learner.learn(examples, threshold) 
+            except ValueError as e:
+                # we probably went extinct
+                print(f"Extinction check - {player}, {threshold}")
+                player_stack.append(teacher)
+                player_stack.append(learner)
 
+                # in the case of extinction where we cannot continue learning classifiers,
+                # we are early stopping learning to prevent a crash.
+                break
+    
         next_gen = player(n_signals=signals, n_states=states, reward_struct=reward) 
         player_stack.append(teacher)
         player_stack.append(learner)

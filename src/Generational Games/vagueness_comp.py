@@ -1,4 +1,4 @@
-import november_lib as lib
+import lib_SG3 as lib
 import numpy as np
 from tqdm import tqdm
 

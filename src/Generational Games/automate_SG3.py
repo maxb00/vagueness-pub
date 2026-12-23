@@ -1,13 +1,12 @@
-import pdb
 import numpy as np
 import argparse
 import datetime
 import os
-import november_lib as lib
+import lib_SG3 as lib
 
 # Argument Parser
 parser = argparse.ArgumentParser(
-    description="Automated November experiments"
+    description="Automated simulation of generational (SG3) games with various parameters."
 )
 parser.add_argument("gens", type=int, help="Number of generations")
 parser.add_argument("signals", type=int, help="Number of signals")
@@ -33,7 +32,9 @@ def main(args):
     reward = args.reward
 
     assert strat in ["random", "uniform"], "Invalid sampling strategy"
-
+    # this is not necessarily true, but is a weakness of the current implementation.
+    assert states % signals == 0, "Number of states must be divisible by number of signals"
+    
     # Create the initial policy
     initial_policy = np.zeros(states, dtype=np.int64)
     step = states // signals
@@ -41,8 +42,10 @@ def main(args):
         initial_policy[i] = (i // step) + 1
 
     # Initialize player stack
+    # / FOR REPLICATION: Replace MLPPlayer with desired class /
     p0 = lib.MLPPlayer(policy=initial_policy, n_signals=signals, n_states=states, reward_struct=reward)  
     p1 = lib.MLPPlayer(n_signals=signals, n_states=states, reward_struct=reward)  
+    # / / / / / / / / / / / / / / / / / / / / / / / / / / / / /
     player_stack = [p0, p1]
 
     # Run generations
@@ -53,7 +56,10 @@ def main(args):
         examples = teacher.poll(samples, sampling_strat=strat)
         learner.learn(examples, threshold)  
 
+        # / FOR REPLICATION: Replace here as well!  /
         next_gen = lib.MLPPlayer(n_signals=signals, n_states=states, reward_struct=reward) 
+        # / / / / / / / / / / / / / / / / / / / / / /  
+        
         player_stack.append(teacher)
         player_stack.append(learner)
         player_stack.append(next_gen)
@@ -90,49 +96,6 @@ def main(args):
             args.output_dir, f"gen{i}-preds_{blurb}.jpg"
         )
         player_stack[i].graph_preds(predictions_filename)
-        # pdb.set_trace()
-
-    # Threshold Optimization
-    # thresholds = np.arange(0.5, 1.0, 0.1, dtype=float)
-    # best_thresholds = {}
-    # for thresh in thresholds:
-    #     temp_player_stack = [lib.MLPPlayer(policy=initial_policy.copy(), n_signals=signals, n_states=states)]
-    #     temp_player_stack.append(lib.MLPPlayer(n_signals=signals, n_states=states))
-        
-    #     # Run generations with current threshold
-    #     for gen in range(generations):
-    #         learner = temp_player_stack.pop()
-    #         teacher = temp_player_stack.pop()
-
-    #         examples = teacher.poll(samples, sampling_strat=strat)
-    #         learner.learn(examples, thresh)
-
-    #         next_gen = lib.MLPPlayer(n_signals=signals, n_states=states)
-    #         temp_player_stack.append(teacher)
-    #         temp_player_stack.append(learner)
-    #         temp_player_stack.append(next_gen)
-        
-    #     # Compute utility against initial policy (exclude the last player)
-    #     # utils = lib.single_policy_utility(temp_player_stack[:-1], initial_policy)
-    #     utils = lib.generation_utility(temp_player_stack[:-1])
-    #     if utils:
-    #         avg_utility = np.mean(utils)
-    #         best_thresholds[thresh] = avg_utility
-    #     else:
-    #         best_thresholds[thresh] = 0  # Assign zero utility if no valid players
-
-    # # Determine the best threshold
-    # best_threshold = max(best_thresholds, key=best_thresholds.get) # type: ignore
-    # print(f"Best threshold: {best_threshold}, Average utility: {best_thresholds[best_threshold]}")
-
-    # # save the threshold optimization results
-    # threshold_filename = os.path.join(args.output_dir, f"threshold_optimization_{blurb}.txt")
-    # with open(threshold_filename, 'w') as f:
-    #     for thresh, util in best_thresholds.items():
-    #         f.write(f"Threshold: {thresh}, Average Utility: {util}\n")
-    # print(f"Threshold optimization results saved in {threshold_filename}")
-
-    # print(f"Results saved in {args.output_dir}")
 
 if __name__ == "__main__":
     main(args)
