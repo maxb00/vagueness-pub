@@ -6,4 +6,4 @@
 src/Lewis Games/simulations*/
 src/Generational Games/results/
 *.patch
-*.md
+*__pycache__/

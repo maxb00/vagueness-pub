@@ -1,13 +1,5 @@
 from copy import deepcopy
-import pdb
 import numpy as np
-from warnings import catch_warnings
-
-def RaiseWarning(func):
-    def wrapper(*args, **kwargs):
-        with catch_warnings(action="error"):
-            return func(*args, **kwargs)
-    return wrapper
 
 # revision consideration: the behavior of this function between 0 and 1 mis-appropriates action propensities.
 # def transform(value):
@@ -75,7 +67,6 @@ class Sender:
 
     self.randomizer = np.random.default_rng()
 
-  @RaiseWarning
   def gen_signal(self, state: int, record=False) -> int:
     """Generates a signal based on the state (hard-coded for now)
     
@@ -85,17 +76,13 @@ class Sender:
     Returns:
       int: a signal. -1 indicates a null signal
     """
-    try:
+    # Keep numerical error handling local to this worker, not global warning filters.
+    with np.errstate(divide="raise", invalid="raise", over="raise"):
       transformation_vector = np.vectorize(transform, otypes=[float])
       transformed_weights = transformation_vector(self.signal_weights)
       col_sums = np.sum(transformed_weights, axis=0)
       prob = transformed_weights / col_sums
-    except RuntimeWarning:
-      pdb.set_trace()
-    try:
-      signal = self.randomizer.choice(self.num_signals, p=prob.T[state])
-    except ValueError:
-      pdb.set_trace()
+    signal = self.randomizer.choice(self.num_signals, p=prob.T[state])
     if self.null_signal and signal == self.num_signals-1:
       signal = -1
     self.curr_signal = signal
@@ -178,7 +165,6 @@ class Receiver:
 
     self.randomizer = np.random.default_rng()
 
-  @RaiseWarning
   def gen_action(self, signal: int, record=False) -> int:
     """Generates an action based on a signal
 
@@ -189,13 +175,11 @@ class Receiver:
     Returns:
       int: an action
     """
-    try:
+    with np.errstate(divide="raise", invalid="raise", over="raise"):
       transformation_vector = np.vectorize(transform, otypes=[float])
       transformed_weights = transformation_vector(self.action_weights)
       row_sums = np.sum(transformed_weights, axis=1)
       prob = transformed_weights.T / row_sums
-    except RuntimeWarning:
-      pdb.set_trace()
     if signal == -1:
       action = -1
     else:

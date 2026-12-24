@@ -1,9 +1,9 @@
+from io import BytesIO
+import matplotlib
+matplotlib.use("Agg")  # File-only rendering; Tk requires a GUI on the main thread.
 import matplotlib.pyplot as plt
 import imageio.v2 as imageio
 import seaborn as sns
-import os
-import matplotlib
-matplotlib.use("TKAgg")
 
 def gen_gif(signal_history: list, action_history: list, ep_fn, opt_payoff: float, info_measure, opt_info: float, num_iter: int, record_interval: int, duration: int, output_file: str):
   """Generates a heatmap gif of the whole simulation and saves it into 
@@ -16,8 +16,7 @@ def gen_gif(signal_history: list, action_history: list, ep_fn, opt_payoff: float
   """
   num_images = num_iter // record_interval
 
-  if not os.path.exists("./images"):
-    os.mkdir("images")
+  images = []
 
   ix = []
   epy = []
@@ -76,28 +75,18 @@ def gen_gif(signal_history: list, action_history: list, ep_fn, opt_payoff: float
     axs[5].set_title("Info measure by rollout")
 
     fig.suptitle(f"Rollout {(i+1)*record_interval}")
-    plt.savefig(f"./images/game_{(i+1)*record_interval}.png")
+    # Concurrent games have the same checkpoint numbers; never share frame files.
+    with BytesIO() as frame:
+      fig.savefig(frame, format="png")
+      frame.seek(0)
+      images.append(imageio.imread(frame))
     plt.close(fig)
 
-  images = []
-  for filename in [f"./images/game_{(j+1)*record_interval}.png" for j in range(num_images)]:
-    images.append(imageio.imread(filename))
-
-  if not os.path.exists("./simulations"):
-    os.mkdir("simulations")
-  
-  subfolder = f"{len(signal_history[0][0])}_{len(action_history[0])}_{len(action_history[0][0])}"
-  if not os.path.exists(f"./simulations/{subfolder}"):
-    os.makedirs(f"simulations/{subfolder}/")
-  
   imageio.mimsave(output_file, images, duration=duration)
 
 # f"./simulations/{self.num_states}_{self.num_signals}_{self.num_actions}/{self.reward_param}{'_null' if self.null_signal else ''}_{num_iter}.gif"
 
 def gen_single_heatmap(signal_history: list, action_history: list, ep_fn, opt_payoff: float, info_measure, opt_info: float, num_iter: int, record_interval: int, duration: int, output_file: str):
-  if not os.path.exists("./images"):
-    os.mkdir("images")
-
   ix = []
   epy = []
   optp_y = []

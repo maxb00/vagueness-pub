@@ -3,8 +3,12 @@ import csv  # Added for saving null-signal usage results
 from sklearn.neural_network import MLPClassifier
 from agents import Sender, Receiver, SKSender, SKReciever
 from display import gen_gif, gen_single_heatmap
+from threading import Lock
 import os
 import csv
+
+# Pyplot shares figure state within a process, even with the non-GUI backend.
+_plot_lock = Lock()
 
 
 def linear_reward_fn(param: tuple[float, float], null_signal=False):
@@ -70,7 +74,8 @@ class SignalingGame:
         history (list): list of dicts (state, signal, action, reward) per round
     """
     def __init__(self, num_states: int, num_signals: int, num_actions: int,
-                 reward_param: tuple[float, float], null_signal=False, dist="uniform", null_penalty=0.0):
+                 reward_param: tuple[float, float], null_signal=False, 
+                 reci_has_stimgen=False, dist="uniform", null_penalty=0.0):
         """Initializes the game
 
         Args:
@@ -90,6 +95,7 @@ class SignalingGame:
         self.null_signal = null_signal
         self.null_penalty = null_penalty
         self.random = np.random.default_rng()
+        self.starting_random_seed = None
 
         if dist == "uniform":
             self.state_prob = np.full(self.num_states, 1/self.num_states, dtype=np.float64)
@@ -109,7 +115,8 @@ class SignalingGame:
         #     alpha=0.1
         # ))
 
-        self.reciever = Receiver(self.num_signals, self.num_actions)
+        self.reciever = Receiver(self.num_signals, self.num_actions, reci_has_stimgen)
+        self.reci_stimgen = reci_has_stimgen
         # self.receiver = SKReciever(self.num_signals, self.num_actions)
         # self.receiver.set_classifier(MLPClassifier(
         #     hidden_layer_sizes=(3,3),
@@ -131,10 +138,11 @@ class SignalingGame:
             seed (int): the seed for the np.random.Generator
         """
         self.random = np.random.default_rng(seed)
+        self.starting_random_seed = seed
         if self.sender is not None:
-            self.sender.randomizer = np.random.default_rng(seed)
+            self.sender.randomizer = np.random.default_rng(seed+1)
         if self.reciever is not None:
-            self.reciever.randomizer = np.random.default_rng(seed)
+            self.reciever.randomizer = np.random.default_rng(seed+2)
 
     def evaluate(self, state: int, action: int) -> float:
         """Calculates the reward to the agents
@@ -206,23 +214,20 @@ class SignalingGame:
     
 
     def info_measure_best_sig(self, signal_prob) -> tuple[list[float], list[int]]:
-        # accomodate varied priors
-        prob = np.zeros_like(signal_prob)
-        for signal in range(self.num_signals):
-            for state in range(self.num_states):
-                prob[signal, state] = signal_prob[signal, state] * self.state_prob[state]
-        
-        prob = (prob.T / np.sum(prob, axis=1)).T
+        # Only ordinary signals compete; the optional null row comes last.
+        prob = signal_prob[:self.num_signals] * self.state_prob
+        totals = prob.sum(axis=1, keepdims=True)
+        # An unused signal has an all-zero row and contributes no information.
+        np.divide(prob, totals, out=prob, where=totals != 0)
 
         aggregate_info_measure = []
         aggregate_best_signals = []
         for state in range(self.num_states):
             state_info_measure = []
             for signal in range(self.num_signals):
-                if self.null_signal and signal == self.num_signals:
-                    continue
                 # Note: given uniform state prior, prob[signal, state] * self.num_states = prob[signal, state] / P(state)
-                signal_info_measure = prob[signal, state] * np.log(prob[signal, state] * self.num_states)
+                p = prob[signal, state]
+                signal_info_measure = p * np.log(p * self.num_states) if p != 0 else 0.0
                 state_info_measure.append(signal_info_measure)
             best_signal = np.argmax(state_info_measure)
             aggregate_info_measure.append(state_info_measure[best_signal])
@@ -266,7 +271,7 @@ class SignalingGame:
             "reward": reward
         })
 
-    def __call__(self, num_iter: int, record_interval=-1, repeat_num=None, make_gif: bool = True):
+    def __call__(self, num_iter: int, record_interval=-1, repeat_num=None, image_choice: str | None = "GIF", experiment_name = "Test"):
         """Runs the simulation
 
         Args:
@@ -274,6 +279,13 @@ class SignalingGame:
             record_interval (int): if > 0, record snapshots for a GIF every N steps
             repeat_num (int): optional index for repeated runs
         """
+        state_action_folder_name = f"{self.num_states}_{self.num_signals}_{self.num_actions}"
+        reci_behavior_folder_name = "reci_stimgen" if self.reci_stimgen else "no_reci_stimgen"
+        reward_folder_name = str(self.reward_param[1])
+        output_dir = f"./simulations/{experiment_name}/{state_action_folder_name}/{reci_behavior_folder_name}/{reward_folder_name}"
+        if self.null_signal or (record_interval != -1 and image_choice in ("GIF", "JPG")):
+            os.makedirs(output_dir, exist_ok=True)
+
         # Main simulation loop
         for i in range(num_iter):
             state = self.gen_state()
@@ -303,42 +315,22 @@ class SignalingGame:
             self.sender.update(self.history[-1])
             self.reciever.update(self.history[-1])
 
-        # Generate a GIF if requested
-        if record_interval != -1 and make_gif:
-            if repeat_num is None:
-                gif_filename = f"./simulations/{self.num_states}_{self.num_signals}_{self.num_actions}/{self.reward_param}{'_null' if self.null_signal else ''}_{num_iter}.gif"
-            else:
-                gif_filename = f"./simulations/{self.num_states}_{self.num_signals}_{self.num_actions}/{self.reward_param}{'_null' if self.null_signal else ''}_{num_iter}_{repeat_num}.gif"
-
-            gen_gif(
-                self.sender.signal_history,
-                self.reciever.action_history,
-                self.expected_payoff,
-                self.optimal_payoff(),
-                self.info_measure_best_sig,
-                self.optimal_info(),
-                num_iter,
-                record_interval,
-                duration=100,
-                output_file=gif_filename
-            )
-        else:
-            if repeat_num is None:
-                gif_filename = f"./simulations/{self.num_states}_{self.num_signals}_{self.num_actions}/{self.reward_param}{'_null' if self.null_signal else ''}_{num_iter}.jpg"
-            else:
-                gif_filename = f"./simulations/{self.num_states}_{self.num_signals}_{self.num_actions}/{self.reward_param}{'_null' if self.null_signal else ''}_{num_iter}_{repeat_num}.jpg"
-            gen_single_heatmap(
-                self.sender.signal_history,
-                self.reciever.action_history,
-                self.expected_payoff,
-                self.optimal_payoff(),
-                self.info_measure_best_sig,
-                self.optimal_info(),
-                num_iter,
-                record_interval,
-                duration=100,
-                output_file=gif_filename
-            )
+        if record_interval != -1 and image_choice in ("GIF", "JPG"):
+            render = gen_gif if image_choice == "GIF" else gen_single_heatmap
+            filename = f"{output_dir}/{self.reward_param}{'_null' if self.null_signal else ''}_{num_iter}_{self.starting_random_seed}.{image_choice.lower()}"
+            with _plot_lock:
+                render(
+                    self.sender.signal_history,
+                    self.reciever.action_history,
+                    self.expected_payoff,
+                    self.optimal_payoff(),
+                    self.info_measure_best_sig,
+                    self.optimal_info(),
+                    num_iter,
+                    record_interval,
+                    duration=100,
+                    output_file=filename
+                )
             
 
         # Count and store how often the null signal was used 
@@ -353,14 +345,15 @@ class SignalingGame:
                 if sig == -1:
                     null_usage_by_state[s] += 1
 
-            print("\nNull-signal usage")
-            print("State : count_of_null : total_occurrences : fraction_null")
-            for s in range(self.num_states):
-                if state_counts[s] > 0:
-                    frac = null_usage_by_state[s] / state_counts[s]
-                else:
-                    frac = 0
-                print(f"{s:5d} : {null_usage_by_state[s]:13d} : {state_counts[s]:17d} : {frac:12.3f}")
+            # FOR DEBUGGING, not long runs.
+            # print("\nNull-signal usage")
+            # print("State : count_of_null : total_occurrences : fraction_null")
+            # for s in range(self.num_states):
+            #     if state_counts[s] > 0:
+            #         frac = null_usage_by_state[s] / state_counts[s]
+            #     else:
+            #         frac = 0
+            #     print(f"{s:5d} : {null_usage_by_state[s]:13d} : {state_counts[s]:17d} : {frac:12.3f}")
 
 
             # get final strategy
@@ -368,12 +361,9 @@ class SignalingGame:
             final_action_probs = self.reciever.action_history[-1]
 
             # Store the usage stats in a CSV
-            run_id = repeat_num if repeat_num is not None else 'none'
-            csv_dir = f"./simulations/{self.num_states}_{self.num_signals}_{self.num_actions}"
-            os.makedirs(csv_dir, exist_ok=True)
-
+            run_id = self.starting_random_seed
             csv_filename = (
-                f"{csv_dir}/null_usage_{int(self.reward_param[0])}_{self.reward_param[1]}_{run_id}.csv"
+                f"{output_dir}/null_usage_{int(self.reward_param[0])}_{self.reward_param[1]}_{run_id}.csv"
             )
             with open(csv_filename, "w", newline="") as f:
                 writer = csv.writer(f)

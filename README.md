@@ -1,0 +1,2 @@
+# Why Vagueness Persists in Natural Language
+Description forthcoming. You can find games in `/src/Lewis Games` (SG1, 2, 2.5) and `/src/Generational Games` (SG3), with orchestrators to recreate most results in the paper directly.

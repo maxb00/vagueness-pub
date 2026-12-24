@@ -1,5 +1,5 @@
 from argparse import ArgumentParser
-from signaling_game import SignalingGame
+from .signaling_game import SignalingGame
 
 def get_args():
   parser = ArgumentParser()
@@ -25,10 +25,16 @@ def main(info=None):
   if info == None:
     (nstates, nsignals, nactions, rp1, rp2, null, niter, record) = get_args()
   else:
-    (nstates, nsignals, nactions, rp1, rp2, null, niter, record, repeat_num, gif_choice, distrobution) = info
+    (nstates, nsignals, nactions, rp1, rp2, null, niter, record, repeat_num, gif_choice, distrobution, start_seed) = info
 
+  # Initialize the game
   game = SignalingGame(nstates, nsignals, nactions, 
                        (rp1, rp2), null_signal=null, dist=distrobution)
+
+  # set the random seeds
+  game.set_random_seed(start_seed)
+
+  # run the main game loop
   game(niter, record, repeat_num=repeat_num, make_gif=gif_choice)
 
 if __name__ == '__main__':

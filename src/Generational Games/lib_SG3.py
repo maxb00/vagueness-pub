@@ -8,11 +8,14 @@ import matplotlib.patches as patches
 from numpy.typing import NDArray
 from warnings import warn, catch_warnings
 from collections import Counter, defaultdict
-from random import sample
 from matplotlib import colormaps
 from sklearn.neural_network import MLPClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.naive_bayes import GaussianNB
+from sklearn.gaussian_process import GaussianProcessClassifier
+from sklearn.gaussian_process.kernels import DotProduct, RBF
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 from math import inf, exp
 from pdb import set_trace
 
@@ -44,9 +47,16 @@ class Player:
         else:
             self.given_examples = None
 
-    def poll(self, n_samples: int = -1, sampling_strat="random"):
-        # randomly polls policy across all certain states
+    def poll(self, n_samples: int = -1, sampling_strat="random", *,
+             seed: int | np.random.Generator | None = None):
+        """Sample without replacement. Pass a seed to replay a poll or a generator to continue a stream."""
         assert self.policy is not None
+        rng = np.random.default_rng(seed)
+
+        def sample_moves(moves, count):
+            # Sample indices so the result stays a list of (state, signal) tuples.
+            indices = rng.choice(len(moves), size=count, replace=False)
+            return [moves[i] for i in indices]
 
         # iron out how many samples to take
         if n_samples == -1:
@@ -73,7 +83,7 @@ class Player:
             if n_samples > len(valid_moves):
                 return valid_moves
             else:
-                return sample(valid_moves, n_samples)
+                return sample_moves(valid_moves, n_samples)
         else:
             # sampling_strat == "uniform"
             per_group = n_samples // self.signals
@@ -89,7 +99,7 @@ class Player:
             examples = []
             for group in groups:
                 if len(groups[group]) >= per_group:
-                    examples.extend(sample(groups[group], per_group))
+                    examples.extend(sample_moves(groups[group], per_group))
                 else:
                     examples.extend(groups[group])
 
@@ -652,6 +662,61 @@ class NaiveBayesPlayer(SKLearnPlayer):
         # set_trace()
 
 
+class GaussianProcessPlayer(SKLearnPlayer):
+    def learn(self, examples, threshold=0.5):
+        # train classfier
+        clf = GaussianProcessClassifier(kernel=RBF())
+
+        states, signals = zip(*examples)
+
+        clf.fit(np.asarray(states).reshape(-1, 1), signals)
+
+        policy = np.zeros(self.states, dtype=np.int64)
+        for state in range(self.states):
+            signal, confidence = self.predict(clf, state)
+            if confidence >= threshold:
+                policy[state] = signal
+
+        self.classifier = clf
+        self.threshold = threshold
+        self.given_examples = examples
+        self.policy = policy
+
+
+class BayesianLRPlayer(SKLearnPlayer):
+    def learn(self, examples, threshold=0.5):
+        # For standardized states z and fixed sigma_0 = 1, DotProduct gives
+        # k(z, z') = 1 + z*z'. This is the covariance of f(z) = b + w*z
+        # when the intercept b and slope w have independent N(0, 1) priors.
+        # With P(y=1 | z, b, w) = sigmoid(f(z)), this defines the same binary
+        # model as Bayesian logistic regression. The model equivalence is exact;
+        # scikit-learn uses a Laplace approximation for posterior inference.
+        # For multiple classes, one-vs-rest fits a separate binary model per
+        # class rather than a single multinomial (softmax) model.
+        clf = make_pipeline(
+            StandardScaler(),
+            GaussianProcessClassifier(
+                kernel=DotProduct(sigma_0_bounds = "fixed"),
+                optimizer=None,
+                multi_class="one_vs_rest"
+            )
+        )
+
+        states, signals = zip(*examples)
+        
+        clf.fit(np.asarray(states).reshape(-1, 1), signals)
+
+        policy = np.zeros(self.states, dtype=np.int64)
+        for state in range(self.states):
+            signal, confidence = self.predict(clf, state)
+            if confidence >= threshold:
+                policy[state] = signal
+
+        self.classifier = clf
+        self.threshold = threshold
+        self.given_examples = examples
+        self.policy = policy
+
 def show_history(player_stack, filename=None):
     num_plots = len(player_stack)
     num_states = len(player_stack[0].policy)
@@ -750,8 +815,12 @@ def run_game(
     samples: int, threshold: float, 
     strat: str = "random", 
     reward: Tuple[float, float, float] = [1.0,0.5,0.0],
-    player: Type[Player] = LinearFunctionPlayer
+    player: Type[Player] = LinearFunctionPlayer,
+    *,
+    seed: int | np.random.Generator | None = None,
 ):
+    """Use one sampling stream across generations, seeded from fresh entropy by default."""
+    rng = np.random.default_rng(seed)
     p0 = player(policy=initial_policy, n_signals=signals, n_states=states, reward_struct=reward)  
     p1 = player(n_signals=signals, n_states=states, reward_struct=reward)  
     player_stack = [p0, p1]
@@ -761,7 +830,7 @@ def run_game(
         learner = player_stack.pop()
         teacher = player_stack.pop()
 
-        examples = teacher.poll(samples, sampling_strat=strat)
+        examples = teacher.poll(samples, sampling_strat=strat, seed=rng)
         if player == StrictPlayer:
             learner.learn(examples)
         elif player == Player:
