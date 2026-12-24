@@ -1,4 +1,4 @@
-# Orchestrating the experiments supporting Figure 10.
+# Orchestrating the experiments supporting Figure 9. 
 import argparse
 import os
 from itertools import product
